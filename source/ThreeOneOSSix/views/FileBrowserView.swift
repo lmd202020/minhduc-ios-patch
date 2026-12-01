@@ -107,7 +107,69 @@ struct FileBrowserView: View {
         _currentPath = State(initialValue: containerPath)
     }
 
-    var body: some View {
+    @ToolbarContentBuilder
+    private var browserToolbar: some ToolbarContent {
+        if let filesTabSession {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                FilesTabToolbarButton(session: filesTabSession)
+            }
+        }
+        ToolbarItem(placement: .navigationBarTrailing) {
+            Button(action: { isShowingExternalFilesCenter = true }) {
+                Image(systemName: "folder.badge.questionmark")
+            }
+            .accessibilityLabel("Mở Files với quyền do iOS cấp")
+        }
+        ToolbarItem(placement: .navigationBarTrailing) { sortMenu }
+
+        if !readOnly {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(isSelecting ? language.text("common.cancel") : language.text("browser.select")) {
+                    toggleSelectionMode()
+                }
+                .disabled(activityText != nil || importSession != nil)
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                selectionOrAddMenu
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var selectionOrAddMenu: some View {
+        if isSelecting {
+            Button(selectionActionTitle, action: toggleAllSelection)
+                .disabled(entries.isEmpty)
+        } else {
+            Menu {
+                if let payload = fileOperationCoordinator.payload {
+                    Button(action: { beginPaste(payload) }) {
+                        Label(language.text("browser.paste_count", Int64(payload.itemCount)), systemImage: "doc.on.clipboard")
+                    }
+                    Button(role: .destructive, action: fileOperationCoordinator.clear) {
+                        Label(language.text("browser.clear_clipboard"), systemImage: "xmark")
+                    }
+                    Divider()
+                }
+                Button(action: requestImportPicker) {
+                    Label(language.text("browser.import_files"), systemImage: "square.and.arrow.down")
+                }
+                Divider()
+                Button(action: { presentNamePrompt(.createFile) }) {
+                    Label(language.text("browser.new_file"), systemImage: "doc.badge.plus")
+                }
+                Button(action: { presentNamePrompt(.createFolder) }) {
+                    Label(language.text("browser.new_folder"), systemImage: "folder.badge.plus")
+                }
+            } label: {
+                Image(systemName: "plus")
+            }
+            .disabled(activityText != nil || importSession != nil || transferSession != nil)
+            .accessibilityLabel(language.text("browser.add"))
+        }
+    }
+
+    private var browserContent: some View {
         VStack(spacing: 0) {
             AppSearchField(
                 text: $fileSearchText,
@@ -115,63 +177,70 @@ struct FileBrowserView: View {
                 clearLabel: language.text("common.clear")
             )
             Divider()
-            List {
-                Section {
-                    ForEach(filteredEntries) { entry in
-                        fileRow(entry)
-                    }
-                } header: {
-                    Text(language.text("browser.items_count", Int64(filteredEntries.count)))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textCase(nil)
+            browserList
+        }
+    }
+
+    private var browserList: some View {
+        List {
+            Section {
+                ForEach(filteredEntries) { entry in
+                    fileRow(entry)
                 }
-            }
-            .listStyle(.insetGrouped)
-            .environment(\.defaultMinListRowHeight, AppTheme.fileRowHeight)
-            .scrollDismissesKeyboard(.interactively)
-            .overlay {
-                Group {
-                    switch overlayState {
-                    case .loading:
-                        ProgressView(language.text("browser.loading"))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    case .empty:
-                        if let loadFailureMessage {
-                            VStack(spacing: 12) {
-                                Image(systemName: "lock.trianglebadge.exclamationmark")
-                                    .font(.system(size: 30, weight: .light))
-                                    .foregroundStyle(.orange)
-                                Text(language.text("sandbox.load_failed_title"))
-                                    .font(.headline)
-                                Text(loadFailureMessage)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                Button {
-                                    loadFailureMessage = nil
-                                    hasGranted = false
-                                    load()
-                                } label: {
-                                    Label(language.text("sandbox.retry_access"), systemImage: "arrow.clockwise")
-                                }
-                                .buttonStyle(.borderedProminent)
-                            }
-                            .padding()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        } else {
-                            fileEmptyView
-                        }
-                    case .noResults:
-                        searchEmptyView
-                    case .none:
-                        EmptyView()
-                    }
-                }
-                .transition(.opacity)
-                .animation(interfaceAnimation, value: overlayState)
+            } header: {
+                Text(language.text("browser.items_count", Int64(filteredEntries.count)))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textCase(nil)
             }
         }
+        .listStyle(.insetGrouped)
+        .environment(\.defaultMinListRowHeight, AppTheme.fileRowHeight)
+        .scrollDismissesKeyboard(.interactively)
+        .overlay { browserListOverlay }
+    }
+
+    @ViewBuilder
+    private var browserListOverlay: some View {
+        switch overlayState {
+        case .loading:
+            ProgressView(language.text("browser.loading"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .empty:
+            if let loadFailureMessage {
+                VStack(spacing: 12) {
+                    Image(systemName: "lock.trianglebadge.exclamationmark")
+                        .font(.system(size: 30, weight: .light))
+                        .foregroundStyle(.orange)
+                    Text(language.text("sandbox.load_failed_title"))
+                        .font(.headline)
+                    Text(loadFailureMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button {
+                        loadFailureMessage = nil
+                        hasGranted = false
+                        load()
+                    } label: {
+                        Label(language.text("sandbox.retry_access"), systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                fileEmptyView
+            }
+        case .noResults:
+            searchEmptyView
+        case .none:
+            EmptyView()
+        }
+    }
+
+    var body: some View {
+        browserContent
         .navigationTitle(currentPath == containerPath ? title : (currentPath as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: FileBrowserDestination.self) { destination in
@@ -184,84 +253,7 @@ struct FileBrowserView: View {
                 filesTabSession: filesTabSession
             )
         }
-        .toolbar {
-            if let filesTabSession {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    FilesTabToolbarButton(session: filesTabSession)
-                }
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    isShowingExternalFilesCenter = true
-                } label: {
-                    Image(systemName: "folder.badge.questionmark")
-                }
-                .accessibilityLabel("Mở Files với quyền do iOS cấp")
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                sortMenu
-            }
-            if !readOnly {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(isSelecting
-                           ? language.text("common.cancel")
-                           : language.text("browser.select")) {
-                        toggleSelectionMode()
-                    }
-                    .disabled(activityText != nil || importSession != nil)
-                }
-            }
-            if !readOnly {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    if isSelecting {
-                        Button(selectionActionTitle, action: toggleAllSelection)
-                            .disabled(entries.isEmpty)
-                    } else {
-                        Menu {
-                        if let payload = fileOperationCoordinator.payload {
-                            Button {
-                                beginPaste(payload)
-                            } label: {
-                                Label(
-                                    language.text("browser.paste_count", Int64(payload.itemCount)),
-                                    systemImage: "doc.on.clipboard"
-                                )
-                            }
-                            Button(role: .destructive) {
-                                fileOperationCoordinator.clear()
-                            } label: {
-                                Label(language.text("browser.clear_clipboard"), systemImage: "xmark")
-                            }
-                            Divider()
-                        }
-                        Button {
-                            requestImportPicker()
-                        } label: {
-                            Label(
-                                language.text("browser.import_files"),
-                                systemImage: "square.and.arrow.down"
-                            )
-                        }
-                        Divider()
-                        Button {
-                            presentNamePrompt(.createFile)
-                        } label: {
-                            Label(language.text("browser.new_file"), systemImage: "doc.badge.plus")
-                        }
-                        Button {
-                            presentNamePrompt(.createFolder)
-                        } label: {
-                            Label(language.text("browser.new_folder"), systemImage: "folder.badge.plus")
-                        }
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .disabled(activityText != nil || importSession != nil || transferSession != nil)
-                    .accessibilityLabel(language.text("browser.add"))
-                }
-            }
-            }
-        }
+        .toolbar { browserToolbar }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !readOnly, isSelecting {
                 FileSelectionActionBar(
