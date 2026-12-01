@@ -35,6 +35,7 @@ struct FileBrowserView: View {
     @State private var entries: [FileEntry] = []
     @State private var fileSearchText = ""
     @State private var isLoadingEntries = true
+    @State private var loadFailureMessage: String?
     @State private var hasGranted = false
     @State private var pendingReplacementRequest: FileReplacementRequest?
     @State private var replacementRequest: FileReplacementRequest?
@@ -45,6 +46,7 @@ struct FileBrowserView: View {
     @State private var nameInput = ""
     @State private var pendingImportPickerID: UUID?
     @State private var isShowingImportPicker = false
+    @State private var isShowingExternalFilesCenter = false
     @State private var importSession: FileImportSession?
     @State private var importConflict: FileImportConflict?
     @State private var isSelecting = false
@@ -135,7 +137,31 @@ struct FileBrowserView: View {
                         ProgressView(language.text("browser.loading"))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     case .empty:
-                        fileEmptyView
+                        if let loadFailureMessage {
+                            VStack(spacing: 12) {
+                                Image(systemName: "lock.trianglebadge.exclamationmark")
+                                    .font(.system(size: 30, weight: .light))
+                                    .foregroundStyle(.orange)
+                                Text(language.text("sandbox.load_failed_title"))
+                                    .font(.headline)
+                                Text(loadFailureMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                Button {
+                                    loadFailureMessage = nil
+                                    hasGranted = false
+                                    load()
+                                } label: {
+                                    Label(language.text("sandbox.retry_access"), systemImage: "arrow.clockwise")
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+                            .padding()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            fileEmptyView
+                        }
                     case .noResults:
                         searchEmptyView
                     case .none:
@@ -163,6 +189,14 @@ struct FileBrowserView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     FilesTabToolbarButton(session: filesTabSession)
                 }
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    isShowingExternalFilesCenter = true
+                } label: {
+                    Image(systemName: "folder.badge.questionmark")
+                }
+                .accessibilityLabel("Mở Files với quyền do iOS cấp")
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 sortMenu
@@ -272,6 +306,9 @@ struct FileBrowserView: View {
                 }
             )
             .ignoresSafeArea()
+        }
+        .sheet(isPresented: $isShowingExternalFilesCenter) {
+            NavigationStack { ExternalFilesAccessView() }
         }
         .sheet(isPresented: $isShowingImportPicker) {
             FileDocumentPicker(
@@ -1392,8 +1429,18 @@ struct FileBrowserView: View {
                 }
             }
             let loadedEntries = ContainerStore.listFiles(at: path)
+            let latestGrant = SandboxDiagnostics.lastGrant
+            let grantFailedForRequestedContainer = loadedEntries.isEmpty
+                && latestGrant.map { $0.code < 0 && ($0.path == grantPath || $0.path == path) } == true
+            let grantFailureText: String?
+            if grantFailedForRequestedContainer, let latestGrant {
+                grantFailureText = language.text(GrantRetry.failureKey(for: latestGrant.code))
+            } else {
+                grantFailureText = nil
+            }
             DispatchQueue.main.async {
                 guard currentPath == path else { return }
+                loadFailureMessage = grantFailureText
                 entries = loadedEntries
                 selectedEntryIDs.formIntersection(Set(loadedEntries.map(\.id)))
                 isLoadingEntries = false

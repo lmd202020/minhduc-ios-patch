@@ -125,6 +125,9 @@ struct PatchTabView: View {
     @State private var showFiles = false
     @State private var showLogs = false
     @State private var showDisableAllAlert = false
+    @State private var showChangedRestoreAlert = false
+    @State private var pendingChangedRestoreItem: PatchLibraryItem?
+    @State private var changedRestoreDetails = ""
     @State private var logs = ["SYS.INIT // PATCH ENGINE READY"]
 
     private var accent: Color { selectedGame?.accentColor ?? RobotTheme.neonCyan }
@@ -187,6 +190,20 @@ struct PatchTabView: View {
             Button("KHÔI PHỤC", role: .destructive) { restoreAll() }
         } message: {
             Text("Các patch đang áp dụng của game đã chọn sẽ được khôi phục từ bản sao lưu.")
+        }
+        .confirmationDialog("TỆP ĐÃ THAY ĐỔI", isPresented: $showChangedRestoreAlert, titleVisibility: .visible) {
+            Button("ĐỂ SAU", role: .cancel) {
+                pendingChangedRestoreItem = nil
+                changedRestoreDetails = ""
+            }
+            Button("VẪN KHÔI PHỤC", role: .destructive) {
+                guard let item = pendingChangedRestoreItem else { return }
+                pendingChangedRestoreItem = nil
+                changedRestoreDetails = ""
+                restorePatch(item, allowChangedTargets: true)
+            }
+        } message: {
+            Text("Một số tệp đã thay đổi kể từ lúc áp dụng patch. Nếu tiếp tục, bản sao lưu ban đầu sẽ ghi đè các thay đổi đó. Chỉ tiếp tục nếu bạn muốn hoàn tác patch về bản sao lưu.\n\n\(changedRestoreDetails)")
         }
         .onAppear {
             patchStore.reload()
@@ -589,12 +606,59 @@ struct PatchTabView: View {
                     syncAppliedStates()
                     haptic(.success)
                 }
+            } catch PatchPackageError.restoreTargetsChanged(let paths) {
+                let detail = paths.joined(separator: "\n")
+                DispatchQueue.main.async {
+                    busy = false
+                    pendingChangedRestoreItem = item
+                    changedRestoreDetails = detail
+                    showChangedRestoreAlert = true
+                    setStatus("RESTORE NEEDS CONFIRMATION: FILES CHANGED", .warning)
+                    logs.insert("RESTORE CONFIRM // \(project.name): \(detail)", at: 0)
+                    syncAppliedStates()
+                    haptic(.warning)
+                }
             } catch {
                 let detail = error.localizedDescription
                 DispatchQueue.main.async {
                     busy = false
                     setStatus("PATCH ERROR: \(detail)", .error)
                     logs.insert("ERROR // \(project.name): \(detail)", at: 0)
+                    syncAppliedStates()
+                    haptic(.error)
+                }
+            }
+        }
+    }
+
+
+    /// Retry a user-confirmed restore when the original target files changed
+    /// after apply. The confirmation warns that the original backup overwrites
+    /// those later changes; no force-restore happens without an explicit tap.
+    private func restorePatch(_ item: PatchLibraryItem, allowChangedTargets: Bool) {
+        guard !busy, let project = item.project,
+              let receipt = DevicePatchService.latestReceipt(projectID: item.id) else { return }
+        busy = true
+        setStatus("RESTORING: \(project.name)", .info)
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try DevicePatchService.restore(
+                    receipt: receipt,
+                    allowChangedTargets: allowChangedTargets
+                )
+                DispatchQueue.main.async {
+                    busy = false
+                    setStatus("PATCH RESTORED: \(project.name)", .success)
+                    logs.insert("RESTORE // \(project.name)", at: 0)
+                    syncAppliedStates()
+                    haptic(.success)
+                }
+            } catch {
+                let detail = error.localizedDescription
+                DispatchQueue.main.async {
+                    busy = false
+                    setStatus("RESTORE FAILED: \(detail)", .error)
+                    logs.insert("RESTORE ERROR // \(project.name): \(detail)", at: 0)
                     syncAppliedStates()
                     haptic(.error)
                 }
