@@ -10,79 +10,120 @@ struct ExternalFilesAccessView: View {
 
     var body: some View {
         List {
-            Section {
-                Label(access.statusMessage, systemImage: access.lastError == nil ? "checkmark.circle" : "exclamationmark.triangle")
-                    .foregroundStyle(access.lastError == nil ? .secondary : .orange)
-                if let error = access.lastError {
-                    Text(error).font(.footnote).foregroundStyle(.secondary)
-                }
-                Button {
-                    showingPicker = true
-                } label: {
-                    Label("CHỌN THƯ MỤC TRONG FILES", systemImage: "folder.badge.plus")
-                }
-                Button {
-                    access.refresh()
-                } label: {
-                    Label("KIỂM TRA LẠI QUYỀN", systemImage: "arrow.clockwise")
-                }
-                .disabled(access.selectedFolder == nil)
-            } header: {
-                Text("QUYỀN TRUY CẬP")
-            } footer: {
-                Text("Chỉ duyệt thư mục mà bạn chủ động chọn và iOS cấp quyền. Ứng dụng không thể tự mở dữ liệu riêng của Free Fire hoặc ứng dụng khác.")
-            }
-
-            if let folder = access.selectedFolder {
-                Section("\(folder.lastPathComponent)") {
-                    if access.entries.isEmpty && access.lastError == nil {
-                        ContentUnavailableView("Thư mục trống", systemImage: "folder", description: Text("Quyền truy cập đã được xác nhận; hiện không có mục nào."))
-                    }
-                    ForEach(access.entries, id: \.absoluteString) { url in
-                        Button {
-                            selectedItem = url
-                        } label: {
-                            Label(url.lastPathComponent, systemImage: (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true ? "folder" : "doc")
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                Section {
-                    Button("BỎ THƯ MỤC ĐÃ LƯU", role: .destructive) {
-                        access.forgetFolder()
-                    }
-                }
+            permissionSection
+            if access.selectedFolder != nil {
+                folderContentsSection
+                forgetFolderSection
             }
         }
         .navigationTitle("FILES – QUYỀN AN TOÀN")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showingPicker) {
-            FolderDocumentPicker { result in
-                showingPicker = false
-                if case .success(let url) = result { access.acceptFolder(url) }
-                if case .failure(let error) = result { accessError(error) }
+        .sheet(isPresented: $showingPicker, content: pickerSheet)
+        .sheet(item: selectedItemBinding, content: selectedItemSheet)
+        .onAppear(perform: access.restoreBookmark)
+        .onDisappear(perform: access.releaseAccess)
+    }
+
+    private var permissionSection: some View {
+        Section {
+            Label(
+                access.statusMessage,
+                systemImage: access.lastError == nil ? "checkmark.circle" : "exclamationmark.triangle"
+            )
+            .foregroundStyle(access.lastError == nil ? Color.secondary : Color.orange)
+
+            if let error = access.lastError {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
-            .ignoresSafeArea()
+
+            Button(action: { showingPicker = true }) {
+                Label("CHỌN THƯ MỤC TRONG FILES", systemImage: "folder.badge.plus")
+            }
+
+            Button(action: access.refresh) {
+                Label("KIỂM TRA LẠI QUYỀN", systemImage: "arrow.clockwise")
+            }
+            .disabled(access.selectedFolder == nil)
+        } header: {
+            Text("QUYỀN TRUY CẬP")
+        } footer: {
+            Text("Chỉ duyệt thư mục mà bạn chủ động chọn và iOS cấp quyền. Ứng dụng không thể tự mở dữ liệu riêng của Free Fire hoặc ứng dụng khác.")
         }
-        .sheet(item: Binding(
-            get: { selectedItem.map(SelectedURL.init) },
-            set: { selectedItem = $0?.url }
-        )) { item in
-            NavigationStack {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(item.url.lastPathComponent).font(.headline)
-                    Text(item.url.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    Text("Mục này được hiển thị trong phạm vi quyền Files đã cấp. Dùng thao tác chia sẻ/xuất của iOS nếu cần chuyển tệp.")
-                        .font(.footnote)
-                    Spacer()
+    }
+
+    private var folderContentsSection: some View {
+        Section(access.selectedFolder?.lastPathComponent ?? "THƯ MỤC") {
+            if access.entries.isEmpty && access.lastError == nil {
+                ContentUnavailableView(
+                    "Thư mục trống",
+                    systemImage: "folder",
+                    description: Text("Quyền truy cập đã được xác nhận; hiện không có mục nào.")
+                )
+            }
+
+            ForEach(access.entries, id: \.absoluteString) { url in
+                Button(action: { selectedItem = url }) {
+                    Label(url.lastPathComponent, systemImage: isDirectory(url) ? "folder" : "doc")
                 }
-                .padding()
-                .navigationTitle("Thông tin mục")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Đóng") { selectedItem = nil } } }
+                .buttonStyle(.plain)
             }
         }
-        .onAppear { access.restoreBookmark() }
-        .onDisappear { access.releaseAccess() }
+    }
+
+    private var forgetFolderSection: some View {
+        Section {
+            Button("BỎ THƯ MỤC ĐÃ LƯU", role: .destructive, action: access.forgetFolder)
+        }
+    }
+
+    private var selectedItemBinding: Binding<SelectedURL?> {
+        Binding(
+            get: { selectedItem.map { SelectedURL(url: $0) } },
+            set: { selectedItem = $0?.url }
+        )
+    }
+
+    private func pickerSheet() -> some View {
+        FolderDocumentPicker { result in
+            showingPicker = false
+            switch result {
+            case .success(let url): access.acceptFolder(url)
+            case .failure(let error): accessError(error)
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func selectedItemSheet(_ item: SelectedURL) -> some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(item.url.lastPathComponent).font(.headline)
+                Text(item.url.path)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                Text("Mục này được hiển thị trong phạm vi quyền Files đã cấp. Dùng thao tác chia sẻ/xuất của iOS nếu cần chuyển tệp.")
+                    .font(.footnote)
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("Thông tin mục")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Đóng") { selectedItem = nil }
+                }
+            }
+        }
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
+        do {
+            return try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+        } catch {
+            return false
+        }
     }
 
     private func accessError(_ error: Error) {
