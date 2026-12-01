@@ -207,14 +207,14 @@ struct FileBrowserView: View {
             ProgressView(language.text("browser.loading"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .empty:
-            if let loadFailureMessage {
+            if let failureMessage = loadFailureMessage {
                 VStack(spacing: 12) {
                     Image(systemName: "lock.trianglebadge.exclamationmark")
                         .font(.system(size: 30, weight: .light))
                         .foregroundStyle(.orange)
                     Text(language.text("sandbox.load_failed_title"))
                         .font(.headline)
-                    Text(loadFailureMessage)
+                    Text(failureMessage)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

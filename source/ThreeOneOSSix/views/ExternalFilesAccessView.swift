@@ -56,11 +56,19 @@ struct ExternalFilesAccessView: View {
     private var folderContentsSection: some View {
         Section(access.selectedFolder?.lastPathComponent ?? "THƯ MỤC") {
             if access.entries.isEmpty && access.lastError == nil {
-                ContentUnavailableView(
-                    "Thư mục trống",
-                    systemImage: "folder",
-                    description: Text("Quyền truy cập đã được xác nhận; hiện không có mục nào.")
-                )
+                VStack(spacing: 8) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 28, weight: .regular))
+                        .foregroundStyle(.secondary)
+                    Text("Thư mục trống")
+                        .font(.headline)
+                    Text("Quyền truy cập đã được xác nhận; hiện không có mục nào.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
             }
 
             ForEach(access.entries, id: \.absoluteString) { url in
